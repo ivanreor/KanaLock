@@ -10,7 +10,8 @@ from ime import Mode, DualImeEnforcer
 from winhooks.foreground_hook import ForegroundHook
 
 APP_NAME = "KanaLock"
-ICON_RELATIVE_PATH = "assets/kanalock.ico"
+ICON_RELATIVE_PATH_ON = "assets/kanalock_on.ico"
+ICON_RELATIVE_PATH_OFF = "assets/kanalock_off.ico"
 MENU_LABEL_EXIT = "Exit"
 
 DEFAULT_MODE = Mode.ON
@@ -21,12 +22,14 @@ WORKER_JOIN_TIMEOUT_SECONDS = 1.0
 
 
 class KanaLockApp:
-    def __init__(self, icon_path: str):
-        self.icon_path = icon_path
+    def __init__(self, icon_path_on: str, icon_path_off: str):
+        self.icon_path_on = icon_path_on
+        self.icon_path_off = icon_path_off
         self.mode: Mode = DEFAULT_MODE
         self.enforcer = DualImeEnforcer()
         self.hook = ForegroundHook(self.on_foreground)
         self.icon: pystray.Icon | None = None
+        self._icon_by_mode: dict[Mode, Image.Image] = {}
 
         self._retry_delays = FOCUS_RETRY_DELAYS_SECONDS
         self._poll_interval = POLL_INTERVAL_SECONDS
@@ -38,6 +41,25 @@ class KanaLockApp:
         self._pending_immediate = False
         self._target_hwnd: int | None = None
         self._retry_deadlines: list[float] = []
+
+    def _load_icon(self, path: str) -> Image.Image:
+        with Image.open(path) as image:
+            return image.copy()
+
+    def _icon_for_mode(self, mode: Mode) -> Image.Image:
+        icon = self._icon_by_mode.get(mode)
+        if icon is not None:
+            return icon
+
+        path = self.icon_path_on if mode is Mode.ON else self.icon_path_off
+        loaded = self._load_icon(path)
+        self._icon_by_mode[mode] = loaded
+        return loaded
+
+    def _apply_mode_icon(self):
+        if self.icon is None:
+            return
+        self.icon.icon = self._icon_for_mode(self.mode)
 
     def enforce_now(self, hwnd: int | None = None):
         if self.mode is Mode.OFF:
@@ -124,6 +146,7 @@ class KanaLockApp:
     def set_mode(self, mode: Mode):
         def handler(icon, item):
             self.mode = mode
+            self._apply_mode_icon()
             self._request_enforce(hwnd=None, with_retries=True)
             icon.update_menu()
         return handler
@@ -144,7 +167,7 @@ class KanaLockApp:
         )
 
     def run(self):
-        image = Image.open(self.icon_path)
+        image = self._icon_for_mode(self.mode)
         self.icon = pystray.Icon(APP_NAME, image, APP_NAME, self._menu())
 
         self._start_enforcer_thread()
@@ -155,5 +178,8 @@ class KanaLockApp:
 
 
 if __name__ == "__main__":
-    app = KanaLockApp(icon_path=resource_path(ICON_RELATIVE_PATH))
+    app = KanaLockApp(
+        icon_path_on=resource_path(ICON_RELATIVE_PATH_ON),
+        icon_path_off=resource_path(ICON_RELATIVE_PATH_OFF),
+    )
     app.run()
