@@ -9,6 +9,10 @@ from comtypes.automation import VARIANT
 
 from .types import Mode
 
+MSCTF_DLL = "msctf.dll"
+TSF_IME_CLOSED = 0
+TSF_IME_OPEN = 1
+
 # TSF predefined compartments
 GUID_COMPARTMENT_KEYBOARD_OPENCLOSE = GUID("{58273AAD-01BB-4164-95C6-755BA0B5162D}")
 GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION = GUID("{CCF05DD8-4A87-11D7-A6E2-00065B84435C}")
@@ -53,7 +57,7 @@ class TsfEnforcer:
 
         try:
             # Load MSCTF interfaces from msctf.dll
-            comtypes.client.GetModule("msctf.dll")
+            comtypes.client.GetModule(MSCTF_DLL)
             from comtypes.gen import MSCTF  # type: ignore
 
             thread_mgr = comtypes.client.CreateObject(
@@ -88,11 +92,10 @@ class TsfEnforcer:
         st = self._state
         try:
             if mode is Mode.DIRECT:
-                # 0 = closed, 1 = open
-                st.comp_openclose.SetValue(st.client_id, VARIANT(0))
+                st.comp_openclose.SetValue(st.client_id, VARIANT(TSF_IME_CLOSED))
                 return True
 
-            st.comp_openclose.SetValue(st.client_id, VARIANT(1))
+            st.comp_openclose.SetValue(st.client_id, VARIANT(TSF_IME_OPEN))
 
             if mode is Mode.HIRAGANA:
                 st.comp_conversion.SetValue(st.client_id, VARIANT(TF_CONVERSIONMODE_NATIVE))

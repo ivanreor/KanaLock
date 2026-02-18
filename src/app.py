@@ -9,17 +9,28 @@ from util.resources import resource_path
 from ime import Mode, DualImeEnforcer
 from winhooks.foreground_hook import ForegroundHook
 
+APP_NAME = "KanaLock"
+ICON_RELATIVE_PATH = "assets/kanalock.ico"
+MENU_LABEL_ENFORCE_NOW = "Enforce now"
+MENU_LABEL_EXIT = "Exit"
+
+DEFAULT_MODE = Mode.HIRAGANA
+FOCUS_RETRY_DELAYS_SECONDS = (0.04, 0.12, 0.28, 0.55)
+POLL_INTERVAL_SECONDS = 0.5
+MIN_LOOP_SLEEP_SECONDS = 0.01
+WORKER_JOIN_TIMEOUT_SECONDS = 1.0
+
 
 class KanaLockApp:
     def __init__(self, icon_path: str):
         self.icon_path = icon_path
-        self.mode: Mode = Mode.HIRAGANA
+        self.mode: Mode = DEFAULT_MODE
         self.enforcer = DualImeEnforcer()
         self.hook = ForegroundHook(self.on_foreground)
         self.icon: pystray.Icon | None = None
 
-        self._retry_delays = (0.04, 0.12, 0.28, 0.55)
-        self._poll_interval = 0.5
+        self._retry_delays = FOCUS_RETRY_DELAYS_SECONDS
+        self._poll_interval = POLL_INTERVAL_SECONDS
 
         self._state_lock = threading.Lock()
         self._wake = threading.Event()
@@ -89,7 +100,7 @@ class KanaLockApp:
             retry_timeout = self._next_retry_timeout(now)
             poll_timeout = max(0.0, next_poll - now)
             timeout = poll_timeout if retry_timeout is None else min(poll_timeout, retry_timeout)
-            timeout = max(0.01, timeout)
+            timeout = max(MIN_LOOP_SLEEP_SECONDS, timeout)
 
             self._wake.wait(timeout)
             self._wake.clear()
@@ -106,7 +117,7 @@ class KanaLockApp:
         self._stop.set()
         self._wake.set()
         if self._enforcer_thread and self._enforcer_thread.is_alive():
-            self._enforcer_thread.join(timeout=1.0)
+            self._enforcer_thread.join(timeout=WORKER_JOIN_TIMEOUT_SECONDS)
         self._enforcer_thread = None
 
     def set_mode(self, mode: Mode):
@@ -129,13 +140,13 @@ class KanaLockApp:
             Item(Mode.DIRECT.value, self.set_mode(Mode.DIRECT), checked=self._checked(Mode.DIRECT)),
             Item(Mode.HIRAGANA.value, self.set_mode(Mode.HIRAGANA), checked=self._checked(Mode.HIRAGANA)),
             Item(Mode.KATAKANA.value, self.set_mode(Mode.KATAKANA), checked=self._checked(Mode.KATAKANA)),
-            Item("Enforce now", lambda icon, item: self._request_enforce(hwnd=None, with_retries=True)),
-            Item("Exit", self.quit),
+            Item(MENU_LABEL_ENFORCE_NOW, lambda icon, item: self._request_enforce(hwnd=None, with_retries=True)),
+            Item(MENU_LABEL_EXIT, self.quit),
         )
 
     def run(self):
         image = Image.open(self.icon_path)
-        self.icon = pystray.Icon("KanaLock", image, "KanaLock", self._menu())
+        self.icon = pystray.Icon(APP_NAME, image, APP_NAME, self._menu())
 
         self._start_enforcer_thread()
         self.hook.start()
@@ -145,5 +156,5 @@ class KanaLockApp:
 
 
 if __name__ == "__main__":
-    app = KanaLockApp(icon_path=resource_path("assets/kanalock.ico"))
+    app = KanaLockApp(icon_path=resource_path(ICON_RELATIVE_PATH))
     app.run()

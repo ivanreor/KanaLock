@@ -3,7 +3,21 @@ import threading
 from ctypes import wintypes
 from typing import Callable, Optional
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
+USER32_DLL = "user32"
+KERNEL32_DLL = "kernel32"
+
+NULL_HANDLE = 0
+NULL_WPARAM = 0
+NULL_LPARAM = 0
+ALL_PROCESSES = 0
+ALL_THREADS = 0
+ALL_WINDOWS = 0
+MSG_MIN_FILTER = 0
+MSG_MAX_FILTER = 0
+
+STOP_THREAD_JOIN_TIMEOUT_SECONDS = 1.0
+
+user32 = ctypes.WinDLL(USER32_DLL, use_last_error=True)
 
 EVENT_SYSTEM_FOREGROUND = 0x0003
 EVENT_OBJECT_FOCUS = 0x8005
@@ -46,9 +60,11 @@ PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, w
 PostThreadMessageW.restype = wintypes.BOOL
 
 WM_QUIT = 0x0012
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32 = ctypes.WinDLL(KERNEL32_DLL, use_last_error=True)
 GetCurrentThreadId = kernel32.GetCurrentThreadId
 GetCurrentThreadId.restype = wintypes.DWORD
+
+EVENT_HOOK_FLAGS = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS
 
 class MSG(ctypes.Structure):
     _fields_ = [
@@ -87,10 +103,10 @@ class ForegroundHook:
         self._hooks.clear()
 
         if self._thread_id:
-            PostThreadMessageW(wintypes.DWORD(self._thread_id), WM_QUIT, 0, 0)
+            PostThreadMessageW(wintypes.DWORD(self._thread_id), WM_QUIT, NULL_WPARAM, NULL_LPARAM)
 
         if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=1.0)
+            self._thread.join(timeout=STOP_THREAD_JOIN_TIMEOUT_SECONDS)
         self._thread = None
 
     def _run(self):
@@ -104,18 +120,18 @@ class ForegroundHook:
         hook_foreground = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_FOREGROUND,
-            0,
+            NULL_HANDLE,
             self._proc,
-            0, 0,
-            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS
+            ALL_PROCESSES, ALL_THREADS,
+            EVENT_HOOK_FLAGS
         )
         hook_focus = SetWinEventHook(
             EVENT_OBJECT_FOCUS,
             EVENT_OBJECT_FOCUS,
-            0,
+            NULL_HANDLE,
             self._proc,
-            0, 0,
-            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS
+            ALL_PROCESSES, ALL_THREADS,
+            EVENT_HOOK_FLAGS
         )
 
         if not hook_foreground and not hook_focus:
@@ -131,7 +147,7 @@ class ForegroundHook:
         # Blocking message pump keeps idle CPU usage near zero.
         msg = MSG()
         while self._running:
-            result = GetMessageW(ctypes.byref(msg), 0, 0, 0)
+            result = GetMessageW(ctypes.byref(msg), ALL_WINDOWS, MSG_MIN_FILTER, MSG_MAX_FILTER)
             if result <= 0:
                 break
             TranslateMessage(ctypes.byref(msg))

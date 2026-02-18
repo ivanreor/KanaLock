@@ -2,8 +2,15 @@ import ctypes
 from ctypes import wintypes
 from .types import Mode
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-imm32  = ctypes.WinDLL("imm32", use_last_error=True)
+USER32_DLL = "user32"
+IMM32_DLL = "imm32"
+
+NULL_LPARAM = 0
+IME_STATUS_CLOSED = 0
+IME_STATUS_OPEN = 1
+
+user32 = ctypes.WinDLL(USER32_DLL, use_last_error=True)
+imm32  = ctypes.WinDLL(IMM32_DLL, use_last_error=True)
 
 GetForegroundWindow = user32.GetForegroundWindow
 GetForegroundWindow.restype = wintypes.HWND
@@ -103,22 +110,22 @@ class Imm32Enforcer:
             return False
 
         def get_conv() -> int:
-            return int(SendMessageW(ime_hwnd, WM_IME_CONTROL, IMC_GETCONVERSIONMODE, 0))
+            return int(SendMessageW(ime_hwnd, WM_IME_CONTROL, IMC_GETCONVERSIONMODE, NULL_LPARAM))
 
         def set_conv(value: int) -> bool:
             SendMessageW(ime_hwnd, WM_IME_CONTROL, IMC_SETCONVERSIONMODE, value)
             actual = get_conv()
             return (actual & CONV_TRACKED_MASK) == (value & CONV_TRACKED_MASK)
 
-        def set_open(open_status: bool) -> bool:
-            SendMessageW(ime_hwnd, WM_IME_CONTROL, IMC_SETOPENSTATUS, int(open_status))
-            actual = int(SendMessageW(ime_hwnd, WM_IME_CONTROL, IMC_GETOPENSTATUS, 0))
-            return bool(actual) == open_status
+        def set_open(open_status: int) -> bool:
+            SendMessageW(ime_hwnd, WM_IME_CONTROL, IMC_SETOPENSTATUS, open_status)
+            actual = int(SendMessageW(ime_hwnd, WM_IME_CONTROL, IMC_GETOPENSTATUS, NULL_LPARAM))
+            return actual == open_status
 
         if mode is Mode.DIRECT:
-            return set_open(False)
+            return set_open(IME_STATUS_CLOSED)
 
-        if not set_open(True):
+        if not set_open(IME_STATUS_OPEN):
             return False
 
         conv = get_conv()
