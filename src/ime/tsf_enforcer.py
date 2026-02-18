@@ -10,7 +10,6 @@ from comtypes.automation import VARIANT
 from .types import Mode
 
 MSCTF_DLL = "msctf.dll"
-TSF_IME_CLOSED = 0
 TSF_IME_OPEN = 1
 
 # TSF predefined compartments
@@ -21,8 +20,7 @@ GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION = GUID("{CCF05DD8-4A87-11D7-A6E2-
 CLSID_TF_ThreadMgr = GUID("{529A9E6B-6587-4F23-AB9E-9C7D683E3C50}")
 
 # Conversion flags (same bit meanings we use in IMM32)
-TF_CONVERSIONMODE_NATIVE   = 0x0001
-TF_CONVERSIONMODE_KATAKANA = 0x0002
+TF_CONVERSIONMODE_NATIVE = 0x0001
 
 
 @dataclass
@@ -91,21 +89,10 @@ class TsfEnforcer:
 
         st = self._state
         try:
-            if mode is Mode.DIRECT:
-                st.comp_openclose.SetValue(st.client_id, VARIANT(TSF_IME_CLOSED))
-                return True
-
             st.comp_openclose.SetValue(st.client_id, VARIANT(TSF_IME_OPEN))
 
-            if mode is Mode.HIRAGANA:
+            if mode is Mode.ON:
                 st.comp_conversion.SetValue(st.client_id, VARIANT(TF_CONVERSIONMODE_NATIVE))
-                return True
-
-            if mode is Mode.KATAKANA:
-                st.comp_conversion.SetValue(
-                    st.client_id,
-                    VARIANT(TF_CONVERSIONMODE_NATIVE | TF_CONVERSIONMODE_KATAKANA)
-                )
                 return True
 
             return False

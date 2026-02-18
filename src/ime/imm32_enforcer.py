@@ -6,7 +6,6 @@ USER32_DLL = "user32"
 IMM32_DLL = "imm32"
 
 NULL_LPARAM = 0
-IME_STATUS_CLOSED = 0
 IME_STATUS_OPEN = 1
 
 user32 = ctypes.WinDLL(USER32_DLL, use_last_error=True)
@@ -85,19 +84,12 @@ class Imm32Enforcer:
             sent = wintypes.DWORD(0)
             ImmGetConversionStatus(himc, ctypes.byref(conv), ctypes.byref(sent))
 
-            if mode is Mode.DIRECT:
-                return bool(ImmSetOpenStatus(himc, False))
-
             # ensure IME open
             if not ImmSetOpenStatus(himc, True):
                 return False
 
-            if mode is Mode.HIRAGANA:
+            if mode is Mode.ON:
                 new_conv = (conv.value | IME_CMODE_NATIVE) & ~IME_CMODE_KATAKANA
-                return bool(ImmSetConversionStatus(himc, new_conv, sent.value))
-
-            if mode is Mode.KATAKANA:
-                new_conv = (conv.value | IME_CMODE_NATIVE | IME_CMODE_KATAKANA)
                 return bool(ImmSetConversionStatus(himc, new_conv, sent.value))
 
             return False
@@ -122,19 +114,12 @@ class Imm32Enforcer:
             actual = int(SendMessageW(ime_hwnd, WM_IME_CONTROL, IMC_GETOPENSTATUS, NULL_LPARAM))
             return actual == open_status
 
-        if mode is Mode.DIRECT:
-            return set_open(IME_STATUS_CLOSED)
-
         if not set_open(IME_STATUS_OPEN):
             return False
 
         conv = get_conv()
-        if mode is Mode.HIRAGANA:
+        if mode is Mode.ON:
             new_conv = (conv | IME_CMODE_NATIVE) & ~IME_CMODE_KATAKANA
-            return set_conv(new_conv)
-
-        if mode is Mode.KATAKANA:
-            new_conv = conv | IME_CMODE_NATIVE | IME_CMODE_KATAKANA
             return set_conv(new_conv)
 
         return False

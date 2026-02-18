@@ -13,7 +13,7 @@ APP_NAME = "KanaLock"
 ICON_RELATIVE_PATH = "assets/kanalock.ico"
 MENU_LABEL_EXIT = "Exit"
 
-DEFAULT_MODE = Mode.HIRAGANA
+DEFAULT_MODE = Mode.ON
 FOCUS_RETRY_DELAYS_SECONDS = (0.04, 0.12, 0.28, 0.55)
 POLL_INTERVAL_SECONDS = 0.5
 MIN_LOOP_SLEEP_SECONDS = 0.01
@@ -40,6 +40,8 @@ class KanaLockApp:
         self._retry_deadlines: list[float] = []
 
     def enforce_now(self, hwnd: int | None = None):
+        if self.mode is Mode.OFF:
+            return
         self.enforcer.enforce(self.mode, hwnd=hwnd)
 
     def on_foreground(self, hwnd: int | None = None):
@@ -136,9 +138,8 @@ class KanaLockApp:
 
     def _menu(self):
         return pystray.Menu(
-            Item(Mode.DIRECT.value, self.set_mode(Mode.DIRECT), checked=self._checked(Mode.DIRECT)),
-            Item(Mode.HIRAGANA.value, self.set_mode(Mode.HIRAGANA), checked=self._checked(Mode.HIRAGANA)),
-            Item(Mode.KATAKANA.value, self.set_mode(Mode.KATAKANA), checked=self._checked(Mode.KATAKANA)),
+            Item(Mode.ON.value, self.set_mode(Mode.ON), checked=self._checked(Mode.ON)),
+            Item(Mode.OFF.value, self.set_mode(Mode.OFF), checked=self._checked(Mode.OFF)),
             Item(MENU_LABEL_EXIT, self.quit),
         )
 
