@@ -1,12 +1,12 @@
 import ctypes
 import threading
-import time
 from ctypes import wintypes
 from typing import Callable, Optional
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 
 EVENT_SYSTEM_FOREGROUND = 0x0003
+EVENT_OBJECT_FOCUS = 0x8005
 WINEVENT_OUTOFCONTEXT = 0x0000
 WINEVENT_SKIPOWNPROCESS = 0x0002
 
@@ -34,14 +34,21 @@ UnhookWinEvent = user32.UnhookWinEvent
 UnhookWinEvent.argtypes = [wintypes.HANDLE]
 UnhookWinEvent.restype = wintypes.BOOL
 
-PeekMessageW = user32.PeekMessageW
-PeekMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT]
-PeekMessageW.restype = wintypes.BOOL
+GetMessageW = user32.GetMessageW
+GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.UINT]
+GetMessageW.restype = wintypes.BOOL
 
 TranslateMessage = user32.TranslateMessage
 DispatchMessageW = user32.DispatchMessageW
 
-PM_REMOVE = 0x0001
+PostThreadMessageW = user32.PostThreadMessageW
+PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+PostThreadMessageW.restype = wintypes.BOOL
+
+WM_QUIT = 0x0012
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+GetCurrentThreadId = kernel32.GetCurrentThreadId
+GetCurrentThreadId.restype = wintypes.DWORD
 
 class MSG(ctypes.Structure):
     _fields_ = [
@@ -57,10 +64,11 @@ class MSG(ctypes.Structure):
 class ForegroundHook:
     def __init__(self, on_foreground: Callable[[int | None], None]):
         self._on_foreground = on_foreground
-        self._hook: Optional[int] = None
+        self._hooks: list[int] = []
         self._proc = None
         self._running = False
         self._thread: Optional[threading.Thread] = None
+        self._thread_id: Optional[int] = None
 
     def start(self):
         if self._running:
@@ -71,20 +79,29 @@ class ForegroundHook:
 
     def stop(self):
         self._running = False
-        if self._hook:
+        for hook in self._hooks:
             try:
-                UnhookWinEvent(self._hook)
+                UnhookWinEvent(hook)
             except Exception:
                 pass
-            self._hook = None
+        self._hooks.clear()
+
+        if self._thread_id:
+            PostThreadMessageW(wintypes.DWORD(self._thread_id), WM_QUIT, 0, 0)
+
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=1.0)
+        self._thread = None
 
     def _run(self):
+        self._thread_id = int(GetCurrentThreadId())
+
         def callback(hWinEventHook, event, hwnd, idObject, idChild, dwEventThread, dwmsEventTime):
             # Re-apply desired mode on focus change
             self._on_foreground(int(hwnd) if hwnd else None)
 
         self._proc = WinEventProcType(callback)
-        self._hook = SetWinEventHook(
+        hook_foreground = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_FOREGROUND,
             0,
@@ -92,15 +109,32 @@ class ForegroundHook:
             0, 0,
             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS
         )
-        if not self._hook:
+        hook_focus = SetWinEventHook(
+            EVENT_OBJECT_FOCUS,
+            EVENT_OBJECT_FOCUS,
+            0,
+            self._proc,
+            0, 0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS
+        )
+
+        if not hook_foreground and not hook_focus:
             # can't raise across threads cleanly; just stop
             self._running = False
             return
 
-        # message pump for callbacks
+        if hook_foreground:
+            self._hooks.append(hook_foreground)
+        if hook_focus:
+            self._hooks.append(hook_focus)
+
+        # Blocking message pump keeps idle CPU usage near zero.
         msg = MSG()
         while self._running:
-            while PeekMessageW(ctypes.byref(msg), 0, 0, 0, PM_REMOVE):
-                TranslateMessage(ctypes.byref(msg))
-                DispatchMessageW(ctypes.byref(msg))
-            time.sleep(0.05)
+            result = GetMessageW(ctypes.byref(msg), 0, 0, 0)
+            if result <= 0:
+                break
+            TranslateMessage(ctypes.byref(msg))
+            DispatchMessageW(ctypes.byref(msg))
+
+        self._thread_id = None

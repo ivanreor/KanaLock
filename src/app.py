@@ -1,3 +1,6 @@
+import threading
+import time
+
 from PIL import Image
 import pystray
 from pystray import MenuItem as Item
@@ -12,21 +15,110 @@ class KanaLockApp:
         self.icon_path = icon_path
         self.mode: Mode = Mode.HIRAGANA
         self.enforcer = DualImeEnforcer()
-        self.hook = ForegroundHook(self.enforce_now)
+        self.hook = ForegroundHook(self.on_foreground)
         self.icon: pystray.Icon | None = None
+
+        self._retry_delays = (0.04, 0.12, 0.28, 0.55)
+        self._poll_interval = 0.5
+
+        self._state_lock = threading.Lock()
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._enforcer_thread: threading.Thread | None = None
+        self._pending_immediate = False
+        self._target_hwnd: int | None = None
+        self._retry_deadlines: list[float] = []
 
     def enforce_now(self, hwnd: int | None = None):
         self.enforcer.enforce(self.mode, hwnd=hwnd)
 
+    def on_foreground(self, hwnd: int | None = None):
+        self._request_enforce(hwnd=hwnd, with_retries=True)
+
+    def _request_enforce(self, hwnd: int | None = None, with_retries: bool = False):
+        now = time.monotonic()
+        with self._state_lock:
+            self._target_hwnd = int(hwnd) if hwnd else None
+            self._pending_immediate = True
+            if with_retries:
+                self._retry_deadlines = [now + delay for delay in self._retry_delays]
+        self._wake.set()
+
+    def _next_retry_timeout(self, now: float) -> float | None:
+        with self._state_lock:
+            if not self._retry_deadlines:
+                return None
+            return max(0.0, min(self._retry_deadlines) - now)
+
+    def _consume_due_retries(self, now: float) -> tuple[bool, int | None]:
+        with self._state_lock:
+            due = [t for t in self._retry_deadlines if t <= now]
+            if not due:
+                return False, None
+            self._retry_deadlines = [t for t in self._retry_deadlines if t > now]
+            return True, self._target_hwnd
+
+    def _consume_immediate(self) -> tuple[bool, int | None]:
+        with self._state_lock:
+            if not self._pending_immediate:
+                return False, None
+            self._pending_immediate = False
+            return True, self._target_hwnd
+
+    def _enforcer_loop(self):
+        next_poll = time.monotonic()
+        while not self._stop.is_set():
+            now = time.monotonic()
+
+            run_now, hwnd = self._consume_immediate()
+            if run_now:
+                self.enforce_now(hwnd=hwnd)
+                continue
+
+            retry_due, retry_hwnd = self._consume_due_retries(now)
+            if retry_due:
+                self.enforce_now(hwnd=retry_hwnd)
+                continue
+
+            if now >= next_poll:
+                # Hard-lock guard: keep forcing selected mode even without focus changes.
+                self.enforce_now(hwnd=None)
+                next_poll = now + self._poll_interval
+                continue
+
+            retry_timeout = self._next_retry_timeout(now)
+            poll_timeout = max(0.0, next_poll - now)
+            timeout = poll_timeout if retry_timeout is None else min(poll_timeout, retry_timeout)
+            timeout = max(0.01, timeout)
+
+            self._wake.wait(timeout)
+            self._wake.clear()
+
+    def _start_enforcer_thread(self):
+        if self._enforcer_thread and self._enforcer_thread.is_alive():
+            return
+        self._stop.clear()
+        self._wake.clear()
+        self._enforcer_thread = threading.Thread(target=self._enforcer_loop, daemon=True)
+        self._enforcer_thread.start()
+
+    def _stop_enforcer_thread(self):
+        self._stop.set()
+        self._wake.set()
+        if self._enforcer_thread and self._enforcer_thread.is_alive():
+            self._enforcer_thread.join(timeout=1.0)
+        self._enforcer_thread = None
+
     def set_mode(self, mode: Mode):
         def handler(icon, item):
             self.mode = mode
-            self.enforce_now()
+            self._request_enforce(hwnd=None, with_retries=True)
             icon.update_menu()
         return handler
 
     def quit(self, icon, item):
         self.hook.stop()
+        self._stop_enforcer_thread()
         icon.stop()
 
     def _checked(self, mode: Mode):
@@ -37,7 +129,7 @@ class KanaLockApp:
             Item(Mode.DIRECT.value, self.set_mode(Mode.DIRECT), checked=self._checked(Mode.DIRECT)),
             Item(Mode.HIRAGANA.value, self.set_mode(Mode.HIRAGANA), checked=self._checked(Mode.HIRAGANA)),
             Item(Mode.KATAKANA.value, self.set_mode(Mode.KATAKANA), checked=self._checked(Mode.KATAKANA)),
-            Item("Enforce now", lambda icon, item: self.enforce_now(None)),
+            Item("Enforce now", lambda icon, item: self._request_enforce(hwnd=None, with_retries=True)),
             Item("Exit", self.quit),
         )
 
@@ -45,13 +137,10 @@ class KanaLockApp:
         image = Image.open(self.icon_path)
         self.icon = pystray.Icon("KanaLock", image, "KanaLock", self._menu())
 
-        # start foreground hook
+        self._start_enforcer_thread()
         self.hook.start()
+        self._request_enforce(hwnd=None, with_retries=True)
 
-        # enforce once on startup
-        self.enforce_now()
-
-        # tray loop
         self.icon.run()
 
 
