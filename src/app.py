@@ -11,7 +11,6 @@ from winhooks.foreground_hook import ForegroundHook
 
 APP_NAME = "KanaLock"
 ICON_RELATIVE_PATH = "assets/kanalock.ico"
-MENU_LABEL_ENFORCE_NOW = "Enforce now"
 MENU_LABEL_EXIT = "Exit"
 
 DEFAULT_MODE = Mode.HIRAGANA
@@ -140,7 +139,6 @@ class KanaLockApp:
             Item(Mode.DIRECT.value, self.set_mode(Mode.DIRECT), checked=self._checked(Mode.DIRECT)),
             Item(Mode.HIRAGANA.value, self.set_mode(Mode.HIRAGANA), checked=self._checked(Mode.HIRAGANA)),
             Item(Mode.KATAKANA.value, self.set_mode(Mode.KATAKANA), checked=self._checked(Mode.KATAKANA)),
-            Item(MENU_LABEL_ENFORCE_NOW, lambda icon, item: self._request_enforce(hwnd=None, with_retries=True)),
             Item(MENU_LABEL_EXIT, self.quit),
         )
 
