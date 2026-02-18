@@ -55,7 +55,7 @@ class MSG(ctypes.Structure):
 
 
 class ForegroundHook:
-    def __init__(self, on_foreground: Callable[[], None]):
+    def __init__(self, on_foreground: Callable[[int | None], None]):
         self._on_foreground = on_foreground
         self._hook: Optional[int] = None
         self._proc = None
@@ -81,7 +81,7 @@ class ForegroundHook:
     def _run(self):
         def callback(hWinEventHook, event, hwnd, idObject, idChild, dwEventThread, dwmsEventTime):
             # Re-apply desired mode on focus change
-            self._on_foreground()
+            self._on_foreground(int(hwnd) if hwnd else None)
 
         self._proc = WinEventProcType(callback)
         self._hook = SetWinEventHook(

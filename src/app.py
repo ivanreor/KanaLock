@@ -15,8 +15,8 @@ class KanaLockApp:
         self.hook = ForegroundHook(self.enforce_now)
         self.icon: pystray.Icon | None = None
 
-    def enforce_now(self):
-        self.enforcer.enforce(self.mode)
+    def enforce_now(self, hwnd: int | None = None):
+        self.enforcer.enforce(self.mode, hwnd=hwnd)
 
     def set_mode(self, mode: Mode):
         def handler(icon, item):
@@ -37,7 +37,7 @@ class KanaLockApp:
             Item(Mode.DIRECT.value, self.set_mode(Mode.DIRECT), checked=self._checked(Mode.DIRECT)),
             Item(Mode.HIRAGANA.value, self.set_mode(Mode.HIRAGANA), checked=self._checked(Mode.HIRAGANA)),
             Item(Mode.KATAKANA.value, self.set_mode(Mode.KATAKANA), checked=self._checked(Mode.KATAKANA)),
-            Item("Enforce now", lambda icon, item: self.enforce_now()),
+            Item("Enforce now", lambda icon, item: self.enforce_now(None)),
             Item("Exit", self.quit),
         )
 
