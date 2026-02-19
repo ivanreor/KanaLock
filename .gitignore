@@ -15,6 +15,7 @@ dist/
 *.egg-info/
 .eggs/
 pip-wheel-metadata/
+*.spec
 
 # Installer logs
 pip-log.txt
