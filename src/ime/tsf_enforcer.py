@@ -10,6 +10,7 @@ from comtypes.automation import VARIANT
 from .types import Mode
 
 MSCTF_DLL = "msctf.dll"
+TSF_IME_CLOSED = 0
 TSF_IME_OPEN = 1
 
 # TSF predefined compartments
@@ -89,6 +90,10 @@ class TsfEnforcer:
 
         st = self._state
         try:
+            if mode is Mode.DIRECT:
+                st.comp_openclose.SetValue(st.client_id, VARIANT(TSF_IME_CLOSED))
+                return True
+
             st.comp_openclose.SetValue(st.client_id, VARIANT(TSF_IME_OPEN))
 
             if mode is Mode.ON:

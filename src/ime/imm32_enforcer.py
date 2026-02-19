@@ -6,6 +6,7 @@ USER32_DLL = "user32"
 IMM32_DLL = "imm32"
 
 NULL_LPARAM = 0
+IME_STATUS_CLOSED = 0
 IME_STATUS_OPEN = 1
 
 user32 = ctypes.WinDLL(USER32_DLL, use_last_error=True)
@@ -84,6 +85,9 @@ class Imm32Enforcer:
             sent = wintypes.DWORD(0)
             ImmGetConversionStatus(himc, ctypes.byref(conv), ctypes.byref(sent))
 
+            if mode is Mode.DIRECT:
+                return bool(ImmSetOpenStatus(himc, False))
+
             # ensure IME open
             if not ImmSetOpenStatus(himc, True):
                 return False
@@ -113,6 +117,9 @@ class Imm32Enforcer:
             SendMessageW(ime_hwnd, WM_IME_CONTROL, IMC_SETOPENSTATUS, open_status)
             actual = int(SendMessageW(ime_hwnd, WM_IME_CONTROL, IMC_GETOPENSTATUS, NULL_LPARAM))
             return actual == open_status
+
+        if mode is Mode.DIRECT:
+            return set_open(IME_STATUS_CLOSED)
 
         if not set_open(IME_STATUS_OPEN):
             return False

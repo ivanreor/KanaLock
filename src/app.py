@@ -1,5 +1,8 @@
 import threading
 import time
+import ctypes
+from ctypes import wintypes
+import sys
 
 from PIL import Image
 import pystray
@@ -19,6 +22,40 @@ FOCUS_RETRY_DELAYS_SECONDS = (0.04, 0.12, 0.28, 0.55)
 POLL_INTERVAL_SECONDS = 0.5
 MIN_LOOP_SLEEP_SECONDS = 0.01
 WORKER_JOIN_TIMEOUT_SECONDS = 1.0
+
+
+if sys.platform == "win32":
+    import pystray._win32 as _pystray_win32  # type: ignore[import-not-found]
+
+    class _KanaLockWinIcon(_pystray_win32.Icon):
+        def _show_context_menu(self):
+            if not self._menu_handle:
+                return
+
+            _pystray_win32.win32.SetForegroundWindow(self._hwnd)
+            point = wintypes.POINT()
+            _pystray_win32.win32.GetCursorPos(ctypes.byref(point))
+            hmenu, descriptors = self._menu_handle
+            index = _pystray_win32.win32.TrackPopupMenuEx(
+                hmenu,
+                _pystray_win32.win32.TPM_RIGHTALIGN
+                | _pystray_win32.win32.TPM_BOTTOMALIGN
+                | _pystray_win32.win32.TPM_RETURNCMD,
+                point.x,
+                point.y,
+                self._menu_hwnd,
+                None,
+            )
+            if index > 0:
+                descriptors[index - 1](self)
+
+        def _on_notify(self, wparam, lparam):
+            if lparam in (_pystray_win32.win32.WM_LBUTTONUP, _pystray_win32.win32.WM_RBUTTONUP):
+                self._show_context_menu()
+
+    ICON_CLASS = _KanaLockWinIcon
+else:
+    ICON_CLASS = pystray.Icon
 
 
 class KanaLockApp:
@@ -62,8 +99,6 @@ class KanaLockApp:
         self.icon.icon = self._icon_for_mode(self.mode)
 
     def enforce_now(self, hwnd: int | None = None):
-        if self.mode is Mode.OFF:
-            return
         self.enforcer.enforce(self.mode, hwnd=hwnd)
 
     def on_foreground(self, hwnd: int | None = None):
@@ -162,13 +197,13 @@ class KanaLockApp:
     def _menu(self):
         return pystray.Menu(
             Item(Mode.ON.value, self.set_mode(Mode.ON), checked=self._checked(Mode.ON)),
-            Item(Mode.OFF.value, self.set_mode(Mode.OFF), checked=self._checked(Mode.OFF)),
+            Item(Mode.DIRECT.value, self.set_mode(Mode.DIRECT), checked=self._checked(Mode.DIRECT)),
             Item(MENU_LABEL_EXIT, self.quit),
         )
 
     def run(self):
         image = self._icon_for_mode(self.mode)
-        self.icon = pystray.Icon(APP_NAME, image, APP_NAME, self._menu())
+        self.icon = ICON_CLASS(APP_NAME, image, APP_NAME, self._menu())
 
         self._start_enforcer_thread()
         self.hook.start()
