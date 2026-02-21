@@ -22,9 +22,11 @@ MENU_LABEL_EXIT = "Exit"
 
 DEFAULT_MODE = Mode.ON
 FOCUS_RETRY_DELAYS_SECONDS = (0.04, 0.12, 0.28, 0.55)
+STARTUP_EXTRA_RETRY_DELAYS_SECONDS = (1.5, 3.0, 6.0)
 POLL_INTERVAL_SECONDS = 0.5
 MIN_LOOP_SLEEP_SECONDS = 0.01
 WORKER_JOIN_TIMEOUT_SECONDS = 1.0
+ENFORCER_RESET_FAILURE_THRESHOLD = 8
 WINDOWS_RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 STARTUP_VALUE_NAME = APP_NAME
 
@@ -84,6 +86,7 @@ class KanaLockApp:
         self._pending_immediate = False
         self._target_hwnd: int | None = None
         self._retry_deadlines: list[float] = []
+        self._consecutive_enforce_failures = 0
 
     def _load_icon(self, path: str) -> Image.Image:
         with Image.open(path) as image:
@@ -104,19 +107,37 @@ class KanaLockApp:
             return
         self.icon.icon = self._icon_for_mode(self.mode)
 
-    def enforce_now(self, hwnd: int | None = None):
-        self.enforcer.enforce(self.mode, hwnd=hwnd)
+    def enforce_now(self, hwnd: int | None = None) -> bool:
+        ok = self.enforcer.enforce(self.mode, hwnd=hwnd)
+        if ok:
+            self._consecutive_enforce_failures = 0
+            return True
+
+        self._consecutive_enforce_failures += 1
+        if self._consecutive_enforce_failures >= ENFORCER_RESET_FAILURE_THRESHOLD:
+            # Recover from bad startup states by rebuilding backend state.
+            self.enforcer = DualImeEnforcer()
+            self._consecutive_enforce_failures = 0
+            return self.enforcer.enforce(self.mode, hwnd=hwnd)
+
+        return False
 
     def on_foreground(self, hwnd: int | None = None):
         self._request_enforce(hwnd=hwnd, with_retries=True)
 
-    def _request_enforce(self, hwnd: int | None = None, with_retries: bool = False):
+    def _request_enforce(
+        self,
+        hwnd: int | None = None,
+        with_retries: bool = False,
+        extra_delays: tuple[float, ...] = (),
+    ):
         now = time.monotonic()
         with self._state_lock:
             self._target_hwnd = int(hwnd) if hwnd else None
             self._pending_immediate = True
             if with_retries:
-                self._retry_deadlines = [now + delay for delay in self._retry_delays]
+                delays = self._retry_delays + extra_delays
+                self._retry_deadlines = [now + delay for delay in delays]
         self._wake.set()
 
     def _next_retry_timeout(self, now: float) -> float | None:
@@ -295,7 +316,11 @@ class KanaLockApp:
 
         self._start_enforcer_thread()
         self.hook.start()
-        self._request_enforce(hwnd=None, with_retries=True)
+        self._request_enforce(
+            hwnd=None,
+            with_retries=True,
+            extra_delays=STARTUP_EXTRA_RETRY_DELAYS_SECONDS,
+        )
 
         self.icon.run()
 
