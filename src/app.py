@@ -23,7 +23,7 @@ MENU_LABEL_AUTOSTART = "Auto-Start"
 MENU_LABEL_ABOUT = "About..."
 MENU_LABEL_EXIT = "Exit"
 ABOUT_TITLE = "About KanaLock"
-ABOUT_REPO_URL = "https://github.com/ivanreor/KanaLock"
+ABOUT_RELEASES_URL = "https://github.com/ivanreor/KanaLock/releases"
 ABOUT_LICENSE_TEXT = "MIT License\n\nCopyright (c) 2026 Ivan A. Reyes"
 APP_USER_MODEL_ID = "IvanReyes.KanaLock"
 
@@ -366,7 +366,7 @@ class KanaLockApp:
                 import tkinter as tk
             except Exception:
                 if self.icon:
-                    self.icon.notify(f"{APP_NAME}\n{ABOUT_REPO_URL}\n{ABOUT_LICENSE_TEXT}", ABOUT_TITLE)
+                    self.icon.notify(f"{APP_NAME}\n{ABOUT_RELEASES_URL}\n{ABOUT_LICENSE_TEXT}", ABOUT_TITLE)
                 return
 
             root = tk.Tk()
@@ -420,17 +420,17 @@ class KanaLockApp:
                 pass
 
             tk.Label(frame, text=APP_NAME, font=("Segoe UI", 11, "bold")).pack(anchor="w")
-            tk.Label(frame, text="Repository:", font=("Segoe UI", 9)).pack(anchor="w", pady=(8, 0))
+            tk.Label(frame, text="Check the latest version at:", font=("Segoe UI", 9)).pack(anchor="w", pady=(8, 0))
 
             link = tk.Label(
                 frame,
-                text=ABOUT_REPO_URL,
+                text=ABOUT_RELEASES_URL,
                 fg="#1a5fb4",
                 cursor="hand2",
                 font=("Segoe UI", 9, "underline"),
             )
             link.pack(anchor="w")
-            link.bind("<Button-1>", lambda _event: webbrowser.open_new_tab(ABOUT_REPO_URL))
+            link.bind("<Button-1>", lambda _event: webbrowser.open_new_tab(ABOUT_RELEASES_URL))
 
             tk.Label(frame, text="", font=("Segoe UI", 4)).pack(anchor="w")
             tk.Label(frame, text=ABOUT_LICENSE_TEXT, justify="left", font=("Segoe UI", 9)).pack(anchor="w")
