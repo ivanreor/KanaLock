@@ -3,8 +3,9 @@ import time
 import ctypes
 from ctypes import wintypes
 import sys
+import webbrowser
 
-from PIL import Image
+from PIL import Image, ImageTk
 import pystray
 from pystray import MenuItem as Item
 
@@ -18,7 +19,12 @@ ICON_RELATIVE_PATH_ON = "assets/kanalock_on.ico"
 ICON_RELATIVE_PATH_OFF = "assets/kanalock_off.ico"
 MENU_LABEL_MORE = "More..."
 MENU_LABEL_AUTOSTART = "Auto-Start"
+MENU_LABEL_ABOUT = "About..."
 MENU_LABEL_EXIT = "Exit"
+ABOUT_TITLE = "About KanaLock"
+ABOUT_REPO_URL = "https://github.com/ivanreor/KanaLock"
+ABOUT_LICENSE_TEXT = "MIT License\n\nCopyright (c) 2026 Ivan A. Reyes"
+APP_USER_MODEL_ID = "IvanReyes.KanaLock"
 
 DEFAULT_MODE = Mode.ON
 FOCUS_RETRY_DELAYS_SECONDS = (0.04, 0.12, 0.28, 0.55)
@@ -31,6 +37,33 @@ ENFORCER_RESET_FAILURE_THRESHOLD = 8
 
 if sys.platform == "win32":
     import pystray._win32 as _pystray_win32  # type: ignore[import-not-found]
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    WM_SETICON = 0x0080
+    ICON_SMALL = 0
+    ICON_BIG = 1
+    IMAGE_ICON = 1
+    LR_LOADFROMFILE = 0x00000010
+    LR_DEFAULTSIZE = 0x00000040
+
+    SendMessageW = user32.SendMessageW
+    SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    SendMessageW.restype = wintypes.LPARAM
+
+    LoadImageW = user32.LoadImageW
+    LoadImageW.argtypes = [
+        wintypes.HINSTANCE,
+        wintypes.LPCWSTR,
+        wintypes.UINT,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.UINT,
+    ]
+    LoadImageW.restype = wintypes.HANDLE
+
+    SetCurrentProcessExplicitAppUserModelID = shell32.SetCurrentProcessExplicitAppUserModelID
+    SetCurrentProcessExplicitAppUserModelID.argtypes = [wintypes.LPCWSTR]
+    SetCurrentProcessExplicitAppUserModelID.restype = wintypes.HRESULT
 
     class _KanaLockWinIcon(_pystray_win32.Icon):
         def _show_context_menu(self):
@@ -225,6 +258,100 @@ class KanaLockApp:
             enable_autostart(icon_path=self.icon_path_on)
         icon.update_menu()
 
+    def show_about(self, icon, item):
+        def _show_about_window():
+            try:
+                import tkinter as tk
+            except Exception:
+                if self.icon:
+                    self.icon.notify(f"{APP_NAME}\n{ABOUT_REPO_URL}\n{ABOUT_LICENSE_TEXT}", ABOUT_TITLE)
+                return
+
+            root = tk.Tk()
+            root.withdraw()
+            about = tk.Toplevel(root)
+            about.title(ABOUT_TITLE)
+            about.resizable(False, False)
+            about.attributes("-topmost", True)
+            if sys.platform == "win32":
+                try:
+                    # Make this a dialog/tool window so it does not create a separate taskbar app icon.
+                    about.wm_attributes("-toolwindow", True)
+                except Exception:
+                    pass
+            try:
+                # Try native .ico first; some builds/icons may fail to load.
+                about.iconbitmap(default=self.icon_path_on)
+            except Exception:
+                try:
+                    # Fallback: build explicit small+large icons for Tk from the ON icon.
+                    icon_image = self._icon_for_mode(Mode.ON)
+                    icon_small = ImageTk.PhotoImage(icon_image.resize((16, 16), Image.LANCZOS))
+                    icon_large = ImageTk.PhotoImage(icon_image.resize((32, 32), Image.LANCZOS))
+                    about.iconphoto(True, icon_large, icon_small)
+                    about._icon_photo_large = icon_large  # keep reference alive
+                    about._icon_photo_small = icon_small
+                except Exception:
+                    pass
+
+            if sys.platform == "win32":
+                try:
+                    hwnd = wintypes.HWND(about.winfo_id())
+                    hicon = LoadImageW(
+                        None,
+                        self.icon_path_on,
+                        IMAGE_ICON,
+                        0,
+                        0,
+                        LR_LOADFROMFILE | LR_DEFAULTSIZE,
+                    )
+                    if hicon:
+                        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon)
+                        SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon)
+                        about._hicon = hicon  # keep handle alive for window lifetime
+                except Exception:
+                    pass
+
+            frame = tk.Frame(about, padx=16, pady=12)
+            frame.pack()
+
+            try:
+                body_icon_image = self._icon_for_mode(Mode.ON).resize((64, 64), Image.LANCZOS)
+                body_icon_photo = ImageTk.PhotoImage(body_icon_image)
+                tk.Label(frame, image=body_icon_photo).pack(anchor="w", pady=(0, 8))
+                about._body_icon_photo = body_icon_photo  # keep reference alive
+            except Exception:
+                pass
+
+            tk.Label(frame, text=APP_NAME, font=("Segoe UI", 11, "bold")).pack(anchor="w")
+            tk.Label(frame, text="Repository:", font=("Segoe UI", 9)).pack(anchor="w", pady=(8, 0))
+
+            link = tk.Label(
+                frame,
+                text=ABOUT_REPO_URL,
+                fg="#1a5fb4",
+                cursor="hand2",
+                font=("Segoe UI", 9, "underline"),
+            )
+            link.pack(anchor="w")
+            link.bind("<Button-1>", lambda _event: webbrowser.open_new_tab(ABOUT_REPO_URL))
+
+            tk.Label(frame, text="", font=("Segoe UI", 4)).pack(anchor="w")
+            tk.Label(frame, text=ABOUT_LICENSE_TEXT, justify="left", font=("Segoe UI", 9)).pack(anchor="w")
+
+            def _close():
+                root.destroy()
+
+            about.protocol("WM_DELETE_WINDOW", _close)
+            tk.Button(frame, text="Close", width=10, command=_close).pack(anchor="e", pady=(12, 0))
+            about.deiconify()
+            about.lift()
+            about.focus_force()
+
+            root.mainloop()
+
+        threading.Thread(target=_show_about_window, daemon=True).start()
+
     def _menu(self):
         return pystray.Menu(
             Item(Mode.ON.value, self.set_mode(Mode.ON), checked=self._checked(Mode.ON)),
@@ -238,12 +365,19 @@ class KanaLockApp:
                         checked=lambda item: is_autostart_enabled(),
                         enabled=lambda item: sys.platform == "win32",
                     ),
+                    Item(MENU_LABEL_ABOUT, self.show_about),
                 ),
             ),
             Item(MENU_LABEL_EXIT, self.quit),
         )
 
     def run(self):
+        if sys.platform == "win32":
+            try:
+                SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+            except Exception:
+                pass
+
         if sys.platform == "win32" and not is_autostart_enabled():
             try:
                 enable_autostart(icon_path=self.icon_path_on)
