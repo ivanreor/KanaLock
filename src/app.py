@@ -14,6 +14,7 @@ from util.resources import resource_path
 from ime import Mode, DualImeEnforcer
 from winutils.autostart import disable_autostart, enable_autostart, is_autostart_enabled
 from winhooks.foreground_hook import ForegroundHook
+from version import __version__ as APP_VERSION
 
 APP_NAME = "KanaLock"
 ICON_RELATIVE_PATH_ON = "assets/kanalock_on.ico"
@@ -366,7 +367,10 @@ class KanaLockApp:
                 import tkinter as tk
             except Exception:
                 if self.icon:
-                    self.icon.notify(f"{APP_NAME}\n{ABOUT_RELEASES_URL}\n{ABOUT_LICENSE_TEXT}", ABOUT_TITLE)
+                    self.icon.notify(
+                        f"{APP_NAME} v{APP_VERSION}\n{ABOUT_RELEASES_URL}\n{ABOUT_LICENSE_TEXT}",
+                        ABOUT_TITLE,
+                    )
                 return
 
             root = tk.Tk()
@@ -420,6 +424,7 @@ class KanaLockApp:
                 pass
 
             tk.Label(frame, text=APP_NAME, font=("Segoe UI", 11, "bold")).pack(anchor="w")
+            tk.Label(frame, text=f"Version: {APP_VERSION}", font=("Segoe UI", 9)).pack(anchor="w", pady=(2, 0))
             tk.Label(frame, text="Check the latest version at:", font=("Segoe UI", 9)).pack(anchor="w", pady=(8, 0))
 
             link = tk.Label(

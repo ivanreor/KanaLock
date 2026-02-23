@@ -7,6 +7,7 @@ $ExePath = "dist\KanaLock.exe"
 $IconSourcePath = "assets\kanalock_on.ico"
 $IconBuildPath = "build\kanalock_app.ico"
 $PyInstallerWorkPath = "build\pyinstaller_work_$PID"
+$VersionModulePath = "src\version.py"
 
 function Remove-FileWithRetry {
     param(
@@ -60,6 +61,18 @@ if (-not (Test-Path $PythonExe)) {
     $PythonExe = "python"
 }
 
+function Get-BuildVersion {
+    try {
+        $version = (git describe --tags --dirty --always 2>$null).Trim()
+        if (-not [string]::IsNullOrWhiteSpace($version)) {
+            return $version
+        }
+    } catch {
+    }
+
+    return "dev"
+}
+
 Write-Host "[1/3] Installing runtime and build dependencies..."
 & $PythonExe -m pip install --upgrade pip
 & $PythonExe -m pip install -r requirements.txt pyinstaller
@@ -76,13 +89,19 @@ if (-not (Test-Path $IconSourcePath)) {
     throw "Icon source not found: $IconSourcePath"
 }
 
-Write-Host "[3/4] Preparing application icon..."
+Write-Host "[3/5] Generating app version module..."
+$BuildVersion = Get-BuildVersion
+$EscapedBuildVersion = $BuildVersion.Replace("'", "''")
+Set-Content -Path $VersionModulePath -Value "__version__ = '$EscapedBuildVersion'"
+Write-Host "Version: $BuildVersion"
+
+Write-Host "[4/5] Preparing application icon..."
 & $PythonExe scripts\prepare_app_icon.py
 if (-not (Test-Path $IconBuildPath)) {
     throw "Prepared icon not found: $IconBuildPath"
 }
 
-Write-Host "[4/4] Building KanaLock.exe with PyInstaller..."
+Write-Host "[5/5] Building KanaLock.exe with PyInstaller..."
 & $PythonExe -m PyInstaller `
     --noconfirm `
     --clean `
