@@ -3,7 +3,6 @@ import time
 import ctypes
 from ctypes import wintypes
 import sys
-import os
 
 from PIL import Image
 import pystray
@@ -11,6 +10,7 @@ from pystray import MenuItem as Item
 
 from util.resources import resource_path
 from ime import Mode, DualImeEnforcer
+from winutils.autostart import disable_autostart, enable_autostart, is_autostart_enabled
 from winhooks.foreground_hook import ForegroundHook
 
 APP_NAME = "KanaLock"
@@ -27,13 +27,10 @@ POLL_INTERVAL_SECONDS = 0.5
 MIN_LOOP_SLEEP_SECONDS = 0.01
 WORKER_JOIN_TIMEOUT_SECONDS = 1.0
 ENFORCER_RESET_FAILURE_THRESHOLD = 8
-WINDOWS_RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
-STARTUP_VALUE_NAME = APP_NAME
 
 
 if sys.platform == "win32":
     import pystray._win32 as _pystray_win32  # type: ignore[import-not-found]
-    import winreg
 
     class _KanaLockWinIcon(_pystray_win32.Icon):
         def _show_context_menu(self):
@@ -221,76 +218,12 @@ class KanaLockApp:
     def _checked(self, mode: Mode):
         return lambda item: self.mode == mode
 
-    def _startup_command(self) -> str:
-        if getattr(sys, "frozen", False):
-            return f'"{sys.executable}"'
-
-        python_dir = os.path.dirname(sys.executable)
-        pythonw = os.path.join(python_dir, "pythonw.exe")
-        python_bin = pythonw if os.path.exists(pythonw) else sys.executable
-        script_path = os.path.abspath(__file__)
-        return f'"{python_bin}" "{script_path}"'
-
-    def _register_startup(self):
-        if sys.platform != "win32":
-            return
-        try:
-            with winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER,
-                WINDOWS_RUN_REG_PATH,
-                0,
-                winreg.KEY_SET_VALUE,
-            ) as key:
-                winreg.SetValueEx(key, STARTUP_VALUE_NAME, 0, winreg.REG_SZ, self._startup_command())
-        except OSError:
-            # Best effort only; app still works if registry write fails.
-            pass
-
-    def _unregister_startup(self):
-        if sys.platform != "win32":
-            return
-        try:
-            with winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER,
-                WINDOWS_RUN_REG_PATH,
-                0,
-                winreg.KEY_SET_VALUE,
-            ) as key:
-                winreg.DeleteValue(key, STARTUP_VALUE_NAME)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            pass
-
-    def _is_startup_enabled(self) -> bool:
-        if sys.platform != "win32":
-            return False
-        try:
-            with winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER,
-                WINDOWS_RUN_REG_PATH,
-                0,
-                winreg.KEY_QUERY_VALUE,
-            ) as key:
-                value, _value_type = winreg.QueryValueEx(key, STARTUP_VALUE_NAME)
-                return bool(value)
-        except FileNotFoundError:
-            return False
-        except OSError:
-            return False
-
-    def _toggle_startup(self, icon, item):
-        if self._is_startup_enabled():
-            self._unregister_startup()
+    def toggle_autostart(self, icon, item):
+        if is_autostart_enabled():
+            disable_autostart()
         else:
-            self._register_startup()
+            enable_autostart(icon_path=self.icon_path_on)
         icon.update_menu()
-
-    def _auto_start_checked(self, item):
-        return self._is_startup_enabled()
-
-    def _auto_start_enabled(self, item):
-        return sys.platform == "win32"
 
     def _menu(self):
         return pystray.Menu(
@@ -301,16 +234,22 @@ class KanaLockApp:
                 pystray.Menu(
                     Item(
                         MENU_LABEL_AUTOSTART,
-                        self._toggle_startup,
-                        checked=self._auto_start_checked,
-                        enabled=self._auto_start_enabled,
-                    )
+                        self.toggle_autostart,
+                        checked=lambda item: is_autostart_enabled(),
+                        enabled=lambda item: sys.platform == "win32",
+                    ),
                 ),
             ),
             Item(MENU_LABEL_EXIT, self.quit),
         )
 
     def run(self):
+        if sys.platform == "win32" and not is_autostart_enabled():
+            try:
+                enable_autostart(icon_path=self.icon_path_on)
+            except Exception:
+                pass
+
         image = self._icon_for_mode(self.mode)
         self.icon = ICON_CLASS(APP_NAME, image, APP_NAME, self._menu())
 
