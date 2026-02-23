@@ -375,12 +375,6 @@ class KanaLockApp:
             about.title(ABOUT_TITLE)
             about.resizable(False, False)
             about.attributes("-topmost", True)
-            if sys.platform == "win32":
-                try:
-                    # Make this a dialog/tool window so it does not create a separate taskbar app icon.
-                    about.wm_attributes("-toolwindow", True)
-                except Exception:
-                    pass
             try:
                 # Try native .ico first; some builds/icons may fail to load.
                 about.iconbitmap(default=self.icon_path_on)

@@ -4,6 +4,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 $ExePath = "dist\KanaLock.exe"
+$IconSourcePath = "assets\kanalock_on.ico"
+$IconBuildPath = "build\kanalock_app.ico"
+$PyInstallerWorkPath = "build\pyinstaller_work_$PID"
 
 function Remove-FileWithRetry {
     param(
@@ -21,7 +24,32 @@ function Remove-FileWithRetry {
             return
         } catch {
             if ($i -eq $Attempts) {
-                throw
+                throw "Could not remove $Path after $Attempts attempts. Close KanaLock and try again."
+            }
+            Start-Sleep -Milliseconds 300
+        }
+    }
+}
+
+function Remove-DirectoryWithRetry {
+    param(
+        [string]$Path,
+        [int]$Attempts = 4
+    )
+
+    if (-not (Test-Path $Path)) {
+        return
+    }
+
+    for ($i = 1; $i -le $Attempts; $i++) {
+        try {
+            attrib -R "$Path\*" /S /D 2>$null
+            Remove-Item -Recurse -Force $Path
+            return
+        } catch {
+            if ($i -eq $Attempts) {
+                Write-Warning "Could not fully remove $Path after $Attempts attempts."
+                return
             }
             Start-Sleep -Milliseconds 300
         }
@@ -37,23 +65,39 @@ Write-Host "[1/3] Installing runtime and build dependencies..."
 & $PythonExe -m pip install -r requirements.txt pyinstaller
 
 Write-Host "[2/3] Cleaning old build artifacts..."
-if (Test-Path "build") { Remove-Item -Recurse -Force "build" }
 if (Test-Path $ExePath) {
-    # If KanaLock is running, Windows can lock the exe and block overwrite.
     Get-Process KanaLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 200
     Remove-FileWithRetry -Path $ExePath
 }
+Remove-DirectoryWithRetry -Path $PyInstallerWorkPath
 
-Write-Host "[3/3] Building KanaLock.exe with PyInstaller..."
+if (-not (Test-Path $IconSourcePath)) {
+    throw "Icon source not found: $IconSourcePath"
+}
+
+Write-Host "[3/4] Preparing application icon..."
+& $PythonExe scripts\prepare_app_icon.py
+if (-not (Test-Path $IconBuildPath)) {
+    throw "Prepared icon not found: $IconBuildPath"
+}
+
+Write-Host "[4/4] Building KanaLock.exe with PyInstaller..."
 & $PythonExe -m PyInstaller `
     --noconfirm `
     --clean `
     --onefile `
     --windowed `
     --name KanaLock `
-    --icon assets\kanalock_on.ico `
+    --icon $IconBuildPath `
+    --workpath $PyInstallerWorkPath `
+    --distpath dist `
     --add-data "assets;assets" `
     src\app.py
 
+if ($LASTEXITCODE -ne 0) {
+    throw "PyInstaller build failed with exit code $LASTEXITCODE"
+}
+
 Write-Host "Done: $ExePath"
+
