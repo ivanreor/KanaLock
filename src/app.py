@@ -3,6 +3,7 @@ import time
 import ctypes
 from ctypes import wintypes
 import sys
+import os
 import webbrowser
 
 from PIL import Image, ImageTk
@@ -33,6 +34,10 @@ POLL_INTERVAL_SECONDS = 0.5
 MIN_LOOP_SLEEP_SECONDS = 0.01
 WORKER_JOIN_TIMEOUT_SECONDS = 1.0
 ENFORCER_RESET_FAILURE_THRESHOLD = 8
+SINGLE_INSTANCE_MUTEX_NAME = "KanaLock.SingleInstance.Mutex"
+SINGLE_INSTANCE_REPLACE_EVENT_NAME = "KanaLock.SingleInstance.ReplaceEvent"
+SINGLE_INSTANCE_RETRY_ATTEMPTS = 50
+SINGLE_INSTANCE_RETRY_DELAY_SECONDS = 0.1
 
 
 if sys.platform == "win32":
@@ -64,6 +69,36 @@ if sys.platform == "win32":
     SetCurrentProcessExplicitAppUserModelID = shell32.SetCurrentProcessExplicitAppUserModelID
     SetCurrentProcessExplicitAppUserModelID.argtypes = [wintypes.LPCWSTR]
     SetCurrentProcessExplicitAppUserModelID.restype = wintypes.HRESULT
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    CreateMutexW = kernel32.CreateMutexW
+    CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    CreateMutexW.restype = wintypes.HANDLE
+
+    CreateEventW = kernel32.CreateEventW
+    CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+    CreateEventW.restype = wintypes.HANDLE
+
+    OpenEventW = kernel32.OpenEventW
+    OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    OpenEventW.restype = wintypes.HANDLE
+
+    SetEvent = kernel32.SetEvent
+    SetEvent.argtypes = [wintypes.HANDLE]
+    SetEvent.restype = wintypes.BOOL
+
+    WaitForSingleObject = kernel32.WaitForSingleObject
+    WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    WaitForSingleObject.restype = wintypes.DWORD
+
+    CloseHandle = kernel32.CloseHandle
+    CloseHandle.argtypes = [wintypes.HANDLE]
+    CloseHandle.restype = wintypes.BOOL
+
+    ERROR_ALREADY_EXISTS = 183
+    EVENT_MODIFY_STATE = 0x0002
+    INFINITE = 0xFFFFFFFF
+    WAIT_OBJECT_0 = 0x00000000
 
     class _KanaLockWinIcon(_pystray_win32.Icon):
         def _show_context_menu(self):
@@ -117,6 +152,9 @@ class KanaLockApp:
         self._target_hwnd: int | None = None
         self._retry_deadlines: list[float] = []
         self._consecutive_enforce_failures = 0
+        self._instance_mutex_handle = None
+        self._replace_event_handle = None
+        self._replace_listener_thread: threading.Thread | None = None
 
     def _load_icon(self, path: str) -> Image.Image:
         with Image.open(path) as image:
@@ -248,6 +286,70 @@ class KanaLockApp:
         self._stop_enforcer_thread()
         icon.stop()
 
+    def _request_replace_exit(self):
+        self.hook.stop()
+        self._stop_enforcer_thread()
+        if self.icon is not None:
+            try:
+                self.icon.stop()
+                return
+            except Exception:
+                pass
+        os._exit(0)
+
+    def _replace_listener_loop(self):
+        if sys.platform != "win32" or not self._replace_event_handle:
+            return
+        result = WaitForSingleObject(self._replace_event_handle, INFINITE)
+        if result == WAIT_OBJECT_0:
+            self._request_replace_exit()
+
+    def _initialize_single_instance(self) -> bool:
+        if sys.platform != "win32":
+            return True
+
+        self._replace_event_handle = CreateEventW(None, False, False, SINGLE_INSTANCE_REPLACE_EVENT_NAME)
+        if not self._replace_event_handle:
+            return True
+
+        attempts_left = SINGLE_INSTANCE_RETRY_ATTEMPTS
+        while attempts_left > 0:
+            handle = CreateMutexW(None, False, SINGLE_INSTANCE_MUTEX_NAME)
+            if not handle:
+                return True
+
+            last_error = ctypes.get_last_error()
+            if last_error != ERROR_ALREADY_EXISTS:
+                self._instance_mutex_handle = handle
+                self._replace_listener_thread = threading.Thread(
+                    target=self._replace_listener_loop,
+                    daemon=True,
+                )
+                self._replace_listener_thread.start()
+                return True
+
+            CloseHandle(handle)
+
+            existing_event = OpenEventW(EVENT_MODIFY_STATE, False, SINGLE_INSTANCE_REPLACE_EVENT_NAME)
+            if existing_event:
+                SetEvent(existing_event)
+                CloseHandle(existing_event)
+
+            attempts_left -= 1
+            time.sleep(SINGLE_INSTANCE_RETRY_DELAY_SECONDS)
+
+        return False
+
+    def _cleanup_single_instance(self):
+        if sys.platform != "win32":
+            return
+        if self._instance_mutex_handle:
+            CloseHandle(self._instance_mutex_handle)
+            self._instance_mutex_handle = None
+        if self._replace_event_handle:
+            CloseHandle(self._replace_event_handle)
+            self._replace_event_handle = None
+
     def _checked(self, mode: Mode):
         return lambda item: self.mode == mode
 
@@ -372,6 +474,9 @@ class KanaLockApp:
         )
 
     def run(self):
+        if not self._initialize_single_instance():
+            return
+
         if sys.platform == "win32":
             try:
                 SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
@@ -395,7 +500,10 @@ class KanaLockApp:
             extra_delays=STARTUP_EXTRA_RETRY_DELAYS_SECONDS,
         )
 
-        self.icon.run()
+        try:
+            self.icon.run()
+        finally:
+            self._cleanup_single_instance()
 
 
 if __name__ == "__main__":
