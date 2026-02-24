@@ -96,7 +96,7 @@ Set-Content -Path $VersionModulePath -Value "__version__ = '$EscapedBuildVersion
 Write-Host "Version: $BuildVersion"
 
 Write-Host "[4/5] Preparing application icon..."
-& $PythonExe scripts\prepare_app_icon.py
+& $PythonExe scripts\prepare_app_icon.py --source $IconSourcePath --output $IconBuildPath
 if (-not (Test-Path $IconBuildPath)) {
     throw "Prepared icon not found: $IconBuildPath"
 }

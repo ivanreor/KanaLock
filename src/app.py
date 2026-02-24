@@ -31,6 +31,7 @@ APP_USER_MODEL_ID = "IvanReyes.KanaLock"
 DEFAULT_MODE = Mode.ON
 FOCUS_RETRY_DELAYS_SECONDS = (0.04, 0.12, 0.28, 0.55)
 STARTUP_EXTRA_RETRY_DELAYS_SECONDS = (1.5, 3.0, 6.0)
+LAYOUT_CHANGE_RETRY_DELAYS_SECONDS = (0.03, 0.10, 0.25, 0.50)
 POLL_INTERVAL_SECONDS = 0.5
 MIN_LOOP_SLEEP_SECONDS = 0.01
 WORKER_JOIN_TIMEOUT_SECONDS = 1.0
@@ -101,6 +102,18 @@ if sys.platform == "win32":
     INFINITE = 0xFFFFFFFF
     WAIT_OBJECT_0 = 0x00000000
 
+    GetWindowThreadProcessId = user32.GetWindowThreadProcessId
+    GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    GetWindowThreadProcessId.restype = wintypes.DWORD
+
+    GetKeyboardLayout = user32.GetKeyboardLayout
+    GetKeyboardLayout.argtypes = [wintypes.DWORD]
+    GetKeyboardLayout.restype = wintypes.HKL
+
+    GetForegroundWindow = user32.GetForegroundWindow
+    GetForegroundWindow.argtypes = []
+    GetForegroundWindow.restype = wintypes.HWND
+
     class _KanaLockWinIcon(_pystray_win32.Icon):
         def _show_context_menu(self):
             if not self._menu_handle:
@@ -153,6 +166,7 @@ class KanaLockApp:
         self._target_hwnd: int | None = None
         self._retry_deadlines: list[float] = []
         self._consecutive_enforce_failures = 0
+        self._last_layout_signature: tuple[int, int] | None = None
         self._instance_mutex_handle = None
         self._replace_event_handle = None
         self._replace_listener_thread: threading.Thread | None = None
@@ -230,10 +244,44 @@ class KanaLockApp:
             self._pending_immediate = False
             return True, self._target_hwnd
 
+    def _read_foreground_layout_signature(self) -> tuple[int, int] | None:
+        if sys.platform != "win32":
+            return None
+
+        hwnd = int(GetForegroundWindow())
+        if not hwnd:
+            return None
+
+        pid = wintypes.DWORD(0)
+        thread_id = int(GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid)))
+        if not thread_id:
+            return None
+
+        hkl = int(GetKeyboardLayout(thread_id))
+        return hwnd, hkl
+
+    def _on_layout_change_if_needed(self):
+        signature = self._read_foreground_layout_signature()
+        if signature is None:
+            self._last_layout_signature = None
+            return
+
+        if self._last_layout_signature is None:
+            self._last_layout_signature = signature
+            return
+
+        if signature == self._last_layout_signature:
+            return
+
+        self._last_layout_signature = signature
+        hwnd, _hkl = signature
+        self._request_enforce(hwnd=hwnd, with_retries=True, extra_delays=LAYOUT_CHANGE_RETRY_DELAYS_SECONDS)
+
     def _enforcer_loop(self):
         next_poll = time.monotonic()
         while not self._stop.is_set():
             now = time.monotonic()
+            self._on_layout_change_if_needed()
 
             run_now, hwnd = self._consume_immediate()
             if run_now:
