@@ -5,6 +5,7 @@ from ctypes import wintypes
 import sys
 import os
 import webbrowser
+import tempfile
 
 from PIL import Image, ImageTk
 import pystray
@@ -149,6 +150,7 @@ class KanaLockApp:
     def __init__(self, icon_path_on: str, icon_path_off: str):
         self.icon_path_on = icon_path_on
         self.icon_path_off = icon_path_off
+        self.win_icon_path_on = self._prepare_win_icon_file(icon_path_on, "kanalock_on_runtime.ico")
         self.mode: Mode = DEFAULT_MODE
         self.enforcer = DualImeEnforcer()
         self.hook = ForegroundHook(self.on_foreground)
@@ -170,6 +172,31 @@ class KanaLockApp:
         self._instance_mutex_handle = None
         self._replace_event_handle = None
         self._replace_listener_thread: threading.Thread | None = None
+
+    def _prepare_win_icon_file(self, source_path: str, output_name: str) -> str:
+        if sys.platform != "win32":
+            return source_path
+
+        try:
+            with open(source_path, "rb") as source:
+                header = source.read(4)
+            if header == b"\x00\x00\x01\x00":
+                return source_path
+        except Exception:
+            return source_path
+
+        output_path = os.path.join(tempfile.gettempdir(), output_name)
+        try:
+            with Image.open(source_path) as image:
+                image.convert("RGBA").save(
+                    output_path,
+                    format="ICO",
+                    sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+                    bitmap_format="bmp",
+                )
+            return output_path
+        except Exception:
+            return source_path
 
     def _load_icon(self, path: str) -> Image.Image:
         with Image.open(path) as image:
@@ -406,7 +433,7 @@ class KanaLockApp:
         if is_autostart_enabled():
             disable_autostart()
         else:
-            enable_autostart(icon_path=self.icon_path_on)
+            enable_autostart(icon_path=self.win_icon_path_on)
         icon.update_menu()
 
     def show_about(self, icon, item):
@@ -429,7 +456,7 @@ class KanaLockApp:
             about.attributes("-topmost", True)
             try:
                 # Try native .ico first; some builds/icons may fail to load.
-                about.iconbitmap(default=self.icon_path_on)
+                about.iconbitmap(default=self.win_icon_path_on)
             except Exception:
                 try:
                     # Fallback: build explicit small+large icons for Tk from the ON icon.
@@ -447,7 +474,7 @@ class KanaLockApp:
                     hwnd = wintypes.HWND(about.winfo_id())
                     hicon = LoadImageW(
                         None,
-                        self.icon_path_on,
+                        self.win_icon_path_on,
                         IMAGE_ICON,
                         0,
                         0,
@@ -532,7 +559,7 @@ class KanaLockApp:
 
         if sys.platform == "win32" and not is_autostart_enabled():
             try:
-                enable_autostart(icon_path=self.icon_path_on)
+                enable_autostart(icon_path=self.win_icon_path_on)
             except Exception:
                 pass
 

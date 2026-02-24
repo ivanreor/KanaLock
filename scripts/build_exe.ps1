@@ -6,7 +6,7 @@ $ErrorActionPreference = "Stop"
 $ExePath = "dist\KanaLock.exe"
 $IconSourcePath = "assets\kanalock_on.ico"
 $IconBuildPath = "build\kanalock_app.ico"
-$PyInstallerWorkPath = "build\pyinstaller_work_$PID"
+$PyInstallerWorkPath = "build\pyinstaller_work"
 $VersionModulePath = "src\version.py"
 
 function Remove-FileWithRetry {
@@ -117,6 +117,8 @@ Write-Host "[5/5] Building KanaLock.exe with PyInstaller..."
 if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller build failed with exit code $LASTEXITCODE"
 }
+
+Remove-DirectoryWithRetry -Path $PyInstallerWorkPath
 
 Write-Host "Done: $ExePath"
 

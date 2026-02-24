@@ -4,7 +4,18 @@ import argparse
 from PIL import Image
 
 
-ICON_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+ICON_SIZES = [
+    (16, 16),
+    (20, 20),
+    (24, 24),
+    (32, 32),
+    (40, 40),
+    (48, 48),
+    (64, 64),
+    (96, 96),
+    (128, 128),
+    (256, 256),
+]
 
 
 def _parse_args() -> argparse.Namespace:
@@ -42,8 +53,8 @@ def main() -> None:
     icon_output.parent.mkdir(parents=True, exist_ok=True)
     rgba = _best_frame_rgba(icon_source)
     with rgba:
-        # Force BMP-backed multi-size ICO entries for better Windows shell/taskbar compatibility.
-        rgba.save(icon_output, format="ICO", sizes=ICON_SIZES, bitmap_format="bmp")
+        # Keep 256px explorer-friendly icon frames available for large/extra-large views.
+        rgba.save(icon_output, format="ICO", sizes=ICON_SIZES)
     print(str(icon_output))
 
 
